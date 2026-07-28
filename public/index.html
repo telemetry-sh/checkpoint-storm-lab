@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="An interactive observability lab about synchronized checkpoints, dirty-page flushing, I/O queues, and latency spikes.">
+    <title>Checkpoint Storm Lab · telemetry.sh</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#experiment">Skip to experiment</a>
+
+    <header class="site-header">
+      <a class="wordmark" href="https://telemetry.sh" aria-label="telemetry.sh home">
+        <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        telemetry<span>.sh</span>
+      </a>
+      <nav aria-label="Lab links">
+        <span>lab 070 / storage timing</span>
+        <a href="https://github.com/telemetry-sh/checkpoint-storm-lab">source ↗</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="hero-index" aria-hidden="true">
+          <span>070</span>
+          <i></i>
+          <small>systems field lab</small>
+        </div>
+        <div class="hero-copy">
+          <p class="kicker">incident / periodic write latency</p>
+          <h1>The disk is fast enough.<br><em>The checkpoints still hurt.</em></h1>
+          <p class="lede">
+            Average throughput says there is headroom. Every thirty seconds, eight
+            shards submit a generation of dirty pages together. The one-second demand
+            is what fills the queue—and the average is exactly what hides it.
+          </p>
+          <a href="#experiment" class="run-link"><span>replay the collision</span><b>↓</b></a>
+        </div>
+
+        <aside class="scope" aria-label="Default synchronized checkpoint pulse">
+          <div class="scope-header">
+            <span>storage scope / 180 sec</span>
+            <b>live reconstruction</b>
+          </div>
+          <div class="scope-screen">
+            <div class="scope-grid" aria-hidden="true"></div>
+            <svg viewBox="0 0 520 235" role="img" aria-label="A periodic waveform of six checkpoint queue spikes">
+              <polyline points="0,215 78,215 80,30 96,108 112,158 126,196 150,215 158,215 160,30 176,108 192,158 206,196 230,215 238,215 240,30 256,108 272,158 286,196 310,215 318,215 320,30 336,108 352,158 366,196 390,215 398,215 400,30 416,108 432,158 446,196 470,215 478,215 480,30 496,108 512,158 520,178"></polyline>
+            </svg>
+            <span class="scope-y">queue depth</span>
+            <span class="scope-x">checkpoint boundary →</span>
+          </div>
+          <div class="scope-readout">
+            <div><span>average disk</span><strong id="average-disk">—</strong></div>
+            <div><span>peak queue</span><strong id="peak-queue">—</strong></div>
+            <div><span>peak p99</span><strong id="peak-p99">—</strong></div>
+          </div>
+        </aside>
+      </section>
+
+      <section class="premise">
+        <p>same bytes</p><i></i><p>same disk</p><i></i><p>different phase</p>
+        <strong>Timing is a capacity dimension.</strong>
+      </section>
+
+      <section class="experiment" id="experiment">
+        <aside class="controls">
+          <div class="section-title inverse">
+            <span>01</span>
+            <div>
+              <p>workload controls</p>
+              <h2>Set the duty cycle</h2>
+            </div>
+            <button type="button" id="reset-button">reset</button>
+          </div>
+
+          <form id="controls-form">
+            <label>
+              <span><b>Shards</b><output id="shards-output">8</output></span>
+              <input id="shards" name="shards" type="range" min="2" max="24" step="1" value="8">
+              <small>independent writers sharing one storage device</small>
+            </label>
+            <label>
+              <span><b>Writes per shard</b><output id="write_mb_s_per_shard-output">18 MB/s</output></span>
+              <input id="write_mb_s_per_shard" name="write_mb_s_per_shard" type="range" min="4" max="60" step="2" value="18">
+              <small>steady application write throughput</small>
+            </label>
+            <label>
+              <span><b>Dirty-page share</b><output id="dirty_percent-output">65%</output></span>
+              <input id="dirty_percent" name="dirty_percent" type="range" min="20" max="95" step="5" value="65">
+              <small>writes retained for the next checkpoint</small>
+            </label>
+            <label>
+              <span><b>Checkpoint interval</b><output id="checkpoint_interval_seconds-output">30 sec</output></span>
+              <input id="checkpoint_interval_seconds" name="checkpoint_interval_seconds" type="range" min="10" max="90" step="5" value="30">
+              <small>shared timer used by synchronized shards</small>
+            </label>
+            <label>
+              <span><b>Disk throughput</b><output id="disk_throughput_mb_s-output">500 MB/s</output></span>
+              <input id="disk_throughput_mb_s" name="disk_throughput_mb_s" type="range" min="200" max="1400" step="50" value="500">
+              <small>total bandwidth available to the device</small>
+            </label>
+            <label>
+              <span><b>Foreground I/O</b><output id="foreground_io_mb_s-output">180 MB/s</output></span>
+              <input id="foreground_io_mb_s" name="foreground_io_mb_s" type="range" min="40" max="700" step="20" value="180">
+              <small>reads and WAL competing with checkpoints</small>
+            </label>
+            <label>
+              <span><b>Jitter window</b><output id="jitter_window_seconds-output">24 sec</output></span>
+              <input id="jitter_window_seconds" name="jitter_window_seconds" type="range" min="4" max="30" step="2" value="24">
+              <small>phase spread used by the jittered policy</small>
+            </label>
+            <label>
+              <span><b>Latency SLO</b><output id="latency_slo_ms-output">80 ms</output></span>
+              <input id="latency_slo_ms" name="latency_slo_ms" type="range" min="30" max="200" step="5" value="80">
+              <small>request p99 budget during storage pressure</small>
+            </label>
+          </form>
+
+          <div class="formula-card">
+            <p>what the average drops</p>
+            <code>dirty bytes ÷ one-second overlap</code>
+            <span>not</span>
+            <code>dirty bytes ÷ checkpoint interval</code>
+          </div>
+        </aside>
+
+        <div class="workspace">
+          <div class="section-title">
+            <span>02</span>
+            <div>
+              <p>same workload · four flush policies</p>
+              <h2>Capacity versus coordination</h2>
+            </div>
+            <output id="simulation-status" role="status">model ready</output>
+          </div>
+
+          <div class="strategy-grid" id="strategy-grid" aria-live="polite"></div>
+
+          <section class="chart-panel" aria-labelledby="chart-title">
+            <div class="chart-heading">
+              <div>
+                <p>three-minute storage trace</p>
+                <h3 id="chart-title">Request p99</h3>
+              </div>
+              <div class="tabs" role="tablist" aria-label="Timeline metric">
+                <button type="button" role="tab" aria-selected="true" data-metric="p99_ms">p99</button>
+                <button type="button" role="tab" aria-selected="false" data-metric="flush_queue_mb">queue</button>
+                <button type="button" role="tab" aria-selected="false" data-metric="flush_mb_s">flush rate</button>
+                <button type="button" role="tab" aria-selected="false" data-metric="checkpointing_shards">shards flushing</button>
+                <button type="button" role="tab" aria-selected="false" data-metric="wal_retained_mb">WAL retained</button>
+              </div>
+            </div>
+            <div class="chart-scroll">
+              <svg id="timeline-chart" viewBox="0 0 970 390" role="img" aria-labelledby="chart-title chart-description"></svg>
+            </div>
+            <p id="chart-description" class="sr-only">A timeline comparing request latency, flush queue, flush rate, checkpoint concurrency, or retained WAL across four policies.</p>
+            <div id="chart-legend" class="chart-legend"></div>
+          </section>
+
+          <section class="pulse-tape" aria-labelledby="pulse-title">
+            <div>
+              <p>synchronized control plane</p>
+              <h3 id="pulse-title">The recurring boundary</h3>
+            </div>
+            <ol id="event-tape"></ol>
+          </section>
+        </div>
+      </section>
+
+      <section class="blindspot">
+        <div class="blindspot-copy">
+          <p class="kicker dark">03 / aggregation trap</p>
+          <h2>Five-minute average:<br><em>52% utilized.</em></h2>
+          <p>
+            Correct number. Wrong question. Latency follows the queue created in the
+            flush second, not the disk's utilization averaged across the quiet seconds
+            before and after it.
+          </p>
+        </div>
+        <div class="resolution-compare">
+          <article>
+            <header><span>5 minute rollup</span><b class="good">looks healthy</b></header>
+            <div class="average-bar"><i></i></div>
+            <dl>
+              <div><dt>disk utilization</dt><dd id="rollup-disk">—</dd></div>
+              <div><dt>flush volume</dt><dd>normal</dd></div>
+              <div><dt>diagnosis</dt><dd>add app tracing?</dd></div>
+            </dl>
+          </article>
+          <article>
+            <header><span>1 second + shard phase</span><b class="bad">shows collision</b></header>
+            <div class="pulse-bars" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            </div>
+            <dl>
+              <div><dt>simultaneous shards</dt><dd id="simultaneous-shards">—</dd></div>
+              <div><dt>queue added</dt><dd id="queue-added">—</dd></div>
+              <div><dt>diagnosis</dt><dd>phase the work</dd></div>
+            </dl>
+          </article>
+        </div>
+      </section>
+
+      <section class="investigation">
+        <div class="investigation-heading">
+          <p class="kicker">04 / the telemetry join</p>
+          <h2>Follow bytes<br>through time.</h2>
+        </div>
+        <div class="signal-grid">
+          <article>
+            <span>01 / workload</span>
+            <h3>Measure dirty generation</h3>
+            <p>Writes and dirty-page share establish how much deferred work each shard contributes.</p>
+            <code>rate(dirty.bytes) by shard</code>
+          </article>
+          <article>
+            <span>02 / coordination</span>
+            <h3>Expose the phase</h3>
+            <p>Checkpoint start time by shard reveals whether independent jobs share one boundary.</p>
+            <code>checkpoint.start by shard, second</code>
+          </article>
+          <article>
+            <span>03 / storage</span>
+            <h3>Separate rate from queue</h3>
+            <p>Bandwidth can be flat at its ceiling while queued bytes carry pressure into later seconds.</p>
+            <code>flush.queue.bytes + disk.util</code>
+          </article>
+          <article>
+            <span>04 / user impact</span>
+            <h3>Align the pulse</h3>
+            <p>Join request p99 with checkpoint concurrency and queue age at one-second resolution.</p>
+            <code>request.p99 by checkpoint.phase</code>
+          </article>
+        </div>
+      </section>
+
+      <section class="closing">
+        <span>One query from shard phase to user latency.</span>
+        <h2>See the second<br>the average erased.</h2>
+        <a href="https://telemetry.sh"><span>investigate with telemetry.sh</span><b>open ↗</b></a>
+      </section>
+    </main>
+
+    <footer>
+      <span>checkpoint-storm-lab</span>
+      <span>synthetic · deterministic · credential-free</span>
+      <span>implemented in PowerShell</span>
+    </footer>
+
+    <template id="strategy-template">
+      <article class="strategy-card">
+        <div class="card-header">
+          <span class="state"><i aria-hidden="true"></i><b></b></span>
+          <span class="eyebrow"></span>
+        </div>
+        <h3></h3>
+        <p class="strategy-copy"></p>
+        <dl>
+          <div><dt>peak p99</dt><dd data-field="max_p99_ms"></dd></div>
+          <div><dt>peak queue</dt><dd data-field="max_flush_queue_mb"></dd></div>
+          <div><dt>seconds over SLO</dt><dd data-field="seconds_over_slo"></dd></div>
+        </dl>
+        <p class="strategy-note"></p>
+      </article>
+    </template>
+  </body>
+</html>
